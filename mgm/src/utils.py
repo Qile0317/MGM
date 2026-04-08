@@ -43,7 +43,34 @@ class CustomUnpickler(pickle.Unpickler):
     def find_class(self, module, name):
         if name == 'MicroTokenizer':
             return MicroTokenizer
+        # PATCH: Trie was removed in transformers >=5.x but the pickled
+        # MicroTokenizer still references it. Provide a minimal stub so
+        # unpickling succeeds — MicroTokenizer never actually uses Trie.
+        if name == 'Trie':
+            return _TrieStub
         return super().find_class(module, name)
+
+
+class _TrieStub:
+    """Minimal stub for transformers.Trie removed in transformers >=5.x.
+
+    The pickled MicroTokenizer references Trie, and newer transformers
+    calls ``tokens_trie.split(text)`` during tokenization. We implement
+    just enough for MicroTokenizer to work — its ``_tokenize`` converts
+    text to ``list(text)`` so ``split`` only needs to return the input
+    wrapped in a list.
+    """
+    def __init__(self, *args, **kwargs):
+        self._tokens = []
+
+    def add(self, token):
+        self._tokens.append(token)
+
+    def split(self, text):
+        return [text]
+
+    def __setstate__(self, state):
+        self.__dict__.update(state)
 
 def generate(sent, model, tokenizer, do_sample=True, bad_words_ids=None, num_return_sequences=100):
     sent = sent.to(model.device)

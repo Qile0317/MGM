@@ -9,17 +9,22 @@ from typing import Optional, List, Dict, Union, Tuple
 from mgm.CLI.CLI_utils import find_pkg_resource
 
 class MicroTokenizer(PreTrainedTokenizer):
+    # PATCH: set toks before super().__init__ because transformers >=5.x
+    # calls _add_tokens during __init__, which needs self.toks to exist.
     def __init__(self, toks, **kwargs):
-        super(MicroTokenizer, self).__init__(**kwargs)
         self.toks = toks
         self.vocab = {v: i for i, v in enumerate(self.toks)}
         self.ids_to_tokens = {i: v for i, v in enumerate(self.toks)}
+        super(MicroTokenizer, self).__init__(**kwargs)
         self.add_special_tokens({'pad_token': '<pad>', 'mask_token': '<mask>', 'bos_token': '<bos>', 'eos_token': '<eos>'})
-    
+
     def _tokenize(self, text):
         return list(text)
-    
+
+    # PATCH: guard against toks not yet existing (called during super().__init__)
     def _add_tokens(self, new_tokens: List[str], special_tokens: bool = False) -> int:
+        if not hasattr(self, 'toks'):
+            return 0
         self.toks.extend(new_tokens)
         self.vocab = {v: i for i, v in enumerate(self.toks)}
         self.ids_to_tokens = {i: v for i, v in enumerate(self.toks)}
@@ -106,18 +111,20 @@ class MicroCorpus(Dataset):
         sent = ['<bos>'] + sent
         # add eos
         sent = sent + ['<eos>']
-        
 
-        # convert to token
-        tokens = self.tokenizer.encode(sent)
+
+        # PATCH: use convert_tokens_to_ids directly instead of encode(),
+        # because transformers >=5.x encode() runs a text tokenization
+        # pipeline that splits genus names into characters.
+        tokens = self.tokenizer.convert_tokens_to_ids(sent)
         length = len(tokens)
-        
+
         # padding and truncate
         if len(tokens) > self.max_len:
             tokens = tokens[:self.max_len]
         else:
             tokens.extend([self.tokenizer.pad_token_id] * (self.max_len - len(tokens)))
-            
+
         return tokens, length
     
     def _preprocess(self, data, preprocess):
